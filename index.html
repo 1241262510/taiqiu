@@ -29,6 +29,15 @@
     background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);overflow:hidden}
   #powerbar{height:100%;width:0%;background:linear-gradient(90deg,#66bb6a,#ffd54a,#ef5350)}
   #tips{bottom:14px;left:50%;transform:translateX(-50%);font-size:12.5px;color:rgba(255,255,255,.55);white-space:nowrap}
+  #spinwrap{left:14px;bottom:14px;display:flex;flex-direction:column;align-items:center;gap:5px}
+  #spinlabel{font-size:12.5px;color:rgba(255,255,255,.75)}
+  #spinlabel b{color:#ffd54a}
+  #spinpad{width:72px;height:72px;border-radius:50%;cursor:pointer;position:relative;touch-action:none;
+    background:radial-gradient(circle at 35% 30%, #ffffff, #d9d4c4 70%, #b8b2a0);
+    border:2px solid rgba(255,255,255,.35);box-shadow:0 4px 12px rgba(0,0,0,.5)}
+  #spindot{position:absolute;width:12px;height:12px;border-radius:50%;background:#e33;left:30px;top:30px;
+    box-shadow:0 0 6px rgba(255,60,60,.8);pointer-events:none}
+  #spinhint{font-size:11px;color:rgba(255,255,255,.45)}
   #btns{top:14px;right:14px;display:flex;gap:10px}
   #btns button{cursor:pointer;background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.18);
     border-radius:10px;padding:7px 14px;font-size:14px;backdrop-filter:blur(6px)}
@@ -77,7 +86,12 @@
   <button id="btnReset">重新开始 (R)</button>
 </div>
 <div class="hud" id="powerwrap"><div id="powerbar"></div></div>
-<div class="hud" id="tips">鼠标粗瞄准（蓄力时自动锁定）· 方向键 ←/→ 或 A/D 微调 · 按住左键蓄力，松开击球 · F 锁定视角 · 右键拖动旋转 · 滚轮缩放</div>
+<div class="hud" id="spinwrap" style="display:none">
+  <div id="spinlabel">击球点 <b id="spinname">中杆</b></div>
+  <div id="spinpad"><div id="spindot"></div></div>
+  <div id="spinhint">拖动设点 · 双击复位 · I/K 高低 · J/L 塞</div>
+</div>
+<div class="hud" id="tips">鼠标粗瞄准（蓄力时自动锁定）· 方向键 ←/→ 或 A/D 微调 · 按住左键蓄力，松开击球 · F 锁定视角 · 右键拖动旋转 · 滚轮缩放 · 左下圆盘设置杆法</div>
 <div id="overlay">
   <h1>🎱 3D 台球</h1>
   <div id="menu">
@@ -332,7 +346,7 @@ for(let n=0;n<=15;n++){
   balls.push({n, mesh, x:0, z:0, y:R, vx:0, vz:0, state:'live'});
 }
 function layoutBalls(){
-  balls.forEach(b=>{ b.vx=b.vz=0; b.state='live'; b.y=R; b.mesh.visible=true; b.mesh.position.set(b.x,R,b.z); });
+  balls.forEach(b=>{ b.vx=b.vz=0; b.sx=b.sy=0; b.spinApplied=true; b.state='live'; b.y=R; b.mesh.visible=true; b.mesh.position.set(b.x,R,b.z); });
   const cue = balls[0];
   cue.x = -W/4; cue.z = 0;
   cue.mesh.material.color.set(0xffffff);
@@ -458,6 +472,8 @@ let breakShot = true;     // 是否开球杆
 let shotCtx = null;       // 本杆记录 {firstHit, potted[], cuePot, legal8}
 let placingValid = true;  // 自由球摆放位置是否合法
 let aiPhase = null;       // AI 状态机 {phase:think|aim|charge, t, place, plan}
+let spinX = 0, spinY = 0; // 击球点偏移（-1..1，sy>0 高杆，sx>0 右塞）
+const SPIN_MAX = 0.8;
 
 const $ = id=>document.getElementById(id);
 const groupOf = n => n===8 ? 'eight' : (n<8 ? 'solid' : 'stripe');
@@ -543,6 +559,7 @@ function startGame(m){
   current = 0; tableOpen = true; breakShot = true;
   pottedCount = 0; shots = 0; foulPending = false;
   power = 0; cueAnim = null; aiPhase = null; shotCtx = null;
+  spinX = spinY = 0; updateSpinUI();
   aimTarget = aimA = 0;    // 朝向球堆（+x 方向）
   layoutBalls();
   $('overlay').classList.add('hidden');
@@ -561,11 +578,15 @@ function startTurn(first){
     showMsg(first ? `${p.name} 开球！` : `轮到 ${p.name}`, 1600);
   }
 }
-function shoot(p){
+function shoot(p, sx, sy){
   const cue = balls[0];
   const sp = 0.6 + p*4.0;
   cue.vx = Math.cos(aimA)*sp;
   cue.vz = Math.sin(aimA)*sp;
+  cue.sx = sx||0; cue.sy = sy||0;          // 杆法：sx 右塞 / sy 高杆
+  cue.spinSpeed = sp;
+  cue.spinApplied = !(cue.sx || cue.sy);
+  cue.preX = Math.cos(aimA); cue.preZ = Math.sin(aimA);
   shots++;
   // 记录本杆规则上下文
   const g = players[current].group;
@@ -700,6 +721,7 @@ function evalEightBall(){
 function giveCueBall(){
   const cue = balls[0];
   cue.state='live'; cue.mesh.visible=true; cue.y=R;
+  cue.sx=cue.sy=0; cue.spinApplied=true;
   cue.x=-W/4; cue.z=0; cue.vx=cue.vz=0;
   resolveCueOverlap();
   cue.mesh.position.set(cue.x, R, cue.z);
@@ -710,15 +732,24 @@ function physics(dt){
   const SUB = 8, sdt = dt/SUB;
   const axis = new THREE.Vector3();
   for(let s=0;s<SUB;s++){
-    // 移动 + 摩擦 + 滚动
+    // 移动 + 摩擦 + 滚动 + 杆法
     for(const b of balls){
       if(b.state!=='live') continue;
       b.x += b.vx*sdt; b.z += b.vz*sdt;
       let sp = Math.hypot(b.vx, b.vz);
       if(sp>0){
-        const ns = sp*Math.exp(-1.15*sdt) - 0.28*sdt;
-        if(ns < 0.015){ b.vx=b.vz=0; }
+        // 杆法：记录白球行进方向（首触前）
+        if(b.n===0 && (b.sx||b.sy) && !b.spinApplied && sp>0.05){
+          b.preX=b.vx/sp; b.preZ=b.vz/sp;
+        }
+        const ns = sp*Math.exp(-1.15*sdt) - 0.28*sdt
+                 - (b.n===0 && !b.spinApplied && b.sy<0 ? 0.5*(-b.sy)*sdt : 0);  // 低杆额外减速
+        if(ns < 0.015){ b.vx=b.vz=0; b.sx=b.sy=0; }
         else { const k=ns/sp; b.vx*=k; b.vz*=k; }
+        if(b.n===0 && !b.spinApplied && b.sx){   // 侧塞微曲
+          b.vx += -b.preZ*b.sx*0.10*sdt;
+          b.vz +=  b.preX*b.sx*0.10*sdt;
+        }
         axis.set(b.vz, 0, -b.vx).normalize();
         b.mesh.rotateOnWorldAxis(axis, sp*sdt/R);
       }
@@ -745,6 +776,16 @@ function physics(dt){
               if(a.n===0) shotCtx.firstHit = b.n;
               else if(b.n===0) shotCtx.firstHit = a.n;
             }
+            // 杆法生效：首触瞬间释放高/低杆与塞
+            const cb = a.n===0 ? a : (b.n===0 ? b : null);
+            if(cb && !cb.spinApplied && (cb.sx || cb.sy)){
+              cb.spinApplied = true;
+              cb.vx += cb.preX*cb.sy*cb.spinSpeed*0.5;   // 高杆跟进 / 低杆回拉
+              cb.vz += cb.preZ*cb.sy*cb.spinSpeed*0.5;
+              cb.vx += -cb.preZ*cb.sx*cb.spinSpeed*0.16; // 侧塞偏移
+              cb.vz +=  cb.preX*cb.sx*cb.spinSpeed*0.16;
+              cb.sx = cb.sy = 0;
+            }
             sndHit(Math.abs(rel));
           }
         }
@@ -755,14 +796,18 @@ function physics(dt){
       if(b.state!=='live') continue;
       const cornerZ = Math.abs(b.z) > H/2 - CORNER_MOUTH;
       if(!cornerZ){
-        if(b.x >  Wx){ b.x= Wx; if(b.vx>0){b.vx*=-0.72; b.vz*=0.94; sndRail(Math.abs(b.vx));} }
-        if(b.x < -Wx){ b.x=-Wx; if(b.vx<0){b.vx*=-0.72; b.vz*=0.94; sndRail(Math.abs(b.vx));} }
+        let bouncedX = false;
+        if(b.x >  Wx){ b.x= Wx; if(b.vx>0){b.vx*=-0.72; b.vz*=0.94; sndRail(Math.abs(b.vx)); bouncedX=true;} }
+        if(b.x < -Wx){ b.x=-Wx; if(b.vx<0){b.vx*=-0.72; b.vz*=0.94; sndRail(Math.abs(b.vx)); bouncedX=true;} }
+        if(bouncedX && b.n===0 && b.sx){ b.vz += b.sx*0.30*Math.abs(b.vx); b.sx*=0.55; }  // 塞反弹
       }
       const cornerX = Math.abs(b.x) > W/2 - CORNER_MOUTH;
       const sideX   = Math.abs(b.x) < SIDE_MOUTH;
       if(!cornerX && !sideX){
-        if(b.z >  Hz){ b.z= Hz; if(b.vz>0){b.vz*=-0.72; b.vx*=0.94; sndRail(Math.abs(b.vz));} }
-        if(b.z < -Hz){ b.z=-Hz; if(b.vz<0){b.vz*=-0.72; b.vx*=0.94; sndRail(Math.abs(b.vz));} }
+        let bouncedZ = false;
+        if(b.z >  Hz){ b.z= Hz; if(b.vz>0){b.vz*=-0.72; b.vx*=0.94; sndRail(Math.abs(b.vz)); bouncedZ=true;} }
+        if(b.z < -Hz){ b.z=-Hz; if(b.vz<0){b.vz*=-0.72; b.vx*=0.94; sndRail(Math.abs(b.vz)); bouncedZ=true;} }
+        if(bouncedZ && b.n===0 && b.sx){ b.vx -= b.sx*0.30*Math.abs(b.vz); b.sx*=0.55; }
       }
       let near=null, nd2=1e9;
       for(const p of POCKETS){
@@ -799,6 +844,7 @@ function allStopped(){
 /* ================= AI ================= */
 const AI_ERR  = [0.030, 0.012, 0.0045];   // 角度误差（弧度）
 const AI_JIT  = [0.16,  0.08,  0.04 ];    // 力度抖动
+const AI_PLANS= [3, 5, 10];                // 参与模拟评估的候选数
 
 function segHitsBall(x1,z1,x2,z2,b,rad){
   const dx=x2-x1, dz=z2-z1, l2=dx*dx+dz*dz;
@@ -807,26 +853,25 @@ function segHitsBall(x1,z1,x2,z2,b,rad){
   const px=x1+dx*t, pz=z1+dz*t;
   return (px-b.x)**2 + (pz-b.z)**2 < rad*rad;
 }
-function pathClear(x1,z1,x2,z2,ignoreA,ignoreB){
+function pathClearOn(list,x1,z1,x2,z2,ia,ib){
   const rad = BR*0.98;
-  for(const b of balls){
-    if(b.state!=='live' || b.n===ignoreA || b.n===ignoreB) continue;
+  for(const b of list){
+    if(b.state==='potted' || b.state==='fall' || b.n===ia || b.n===ib) continue;
     if(segHitsBall(x1,z1,x2,z2,b,rad)) return false;
   }
   return true;
 }
-function legalTargets(){
-  const g = players[current].group;
-  if(!g || tableOpen)
-    return balls.filter(b=>b.n>0 && b.n!==8 && b.state==='live');
-  const own = balls.filter(b=>b.state==='live' && groupOf(b.n)===g);
-  if(own.length===0) return balls.filter(b=>b.n===8 && b.state==='live');
+function legalTargetsOn(list, group, open){
+  const live = list.filter(b=>b.n>0 && b.state!=='potted' && b.state!=='fall');
+  if(open || !group) return live.filter(b=>b.n!==8);
+  const own = live.filter(b=> groupOf(b.n)===group);
+  if(own.length===0) return live.filter(b=>b.n===8);
   return own;
 }
-// 从(cx,cz)出发的最佳进球路线 {score, aim, power}
-function bestShotFor(cx,cz){
+// 从(cx,cz)出发的最佳进球路线（几何评估）{score, aim, power, target}
+function bestShotOn(list,cx,cz,group,open){
   let best = null;
-  for(const b of legalTargets()){
+  for(const b of legalTargetsOn(list,group,open)){
     for(const p of POCKETS){
       const pdx=p.x-b.x, pdz=p.z-b.z;
       const pd=Math.hypot(pdx,pdz);
@@ -839,8 +884,8 @@ function bestShotFor(cx,cz){
       if(cd<BR*0.6) continue;
       const cut=(cdx/cd)*ux+(cdz/cd)*uz;           // 切角余弦
       if(cut<0.20) continue;                       // 太薄不打
-      if(!pathClear(cx,cz,gx,gz,0,b.n)) continue;  // 白球→幽灵球路径
-      if(!pathClear(b.x,b.z,p.x,p.z,b.n,0)) continue; // 目标球→袋口路径
+      if(!pathClearOn(list,cx,cz,gx,gz,0,b.n)) continue;
+      if(!pathClearOn(list,b.x,b.z,p.x,p.z,b.n,0)) continue;
       const score = cut*2.2 - cd*0.55 - pd*0.45;
       if(!best || score>best.score)
         best = {score, aim:Math.atan2(cdz,cdx),
@@ -849,41 +894,173 @@ function bestShotFor(cx,cz){
   }
   return best;
 }
+
+/* ---- 轻量模拟：与主物理同构，AI 预演一杆（无杆法/音效/动画） ---- */
+function simulateShot(cx,cz,aim,power){
+  const sim = balls.filter(b=>b.state==='live')
+    .map(b=>({n:b.n, x:b.x, z:b.z, vx:0, vz:0, state:'live'}));
+  const cue = sim.find(b=>b.n===0);
+  const sp = 0.6 + power*4.0;
+  cue.vx = Math.cos(aim)*sp;
+  cue.vz = Math.sin(aim)*sp;
+  const dt=1/50, SUB=4, sdt=dt/SUB;
+  const res = {firstHit:null, potted:[], cuePot:false, cueX:cx, cueZ:cz, balls:sim};
+  for(let f=0; f<350; f++){
+    let moving = false;
+    for(let s=0;s<SUB;s++){
+      for(const b of sim){
+        if(b.state!=='live') continue;
+        b.x += b.vx*sdt; b.z += b.vz*sdt;
+        const spd = Math.hypot(b.vx,b.vz);
+        if(spd>0){
+          const ns = spd*Math.exp(-1.15*sdt) - 0.28*sdt;
+          if(ns<0.015){ b.vx=b.vz=0; }
+          else { const kk=ns/spd; b.vx*=kk; b.vz*=kk; moving=true; }
+        }
+      }
+      for(let i=0;i<sim.length;i++){
+        const a=sim[i]; if(a.state!=='live') continue;
+        for(let j=i+1;j<sim.length;j++){
+          const b=sim[j]; if(b.state!=='live') continue;
+          const dx=b.x-a.x, dz=b.z-a.z, d2=dx*dx+dz*dz;
+          if(d2<BR*BR && d2>1e-9){
+            const d=Math.sqrt(d2), nx=dx/d, nz=dz/d, ov=(BR-d)/2;
+            a.x-=nx*ov; a.z-=nz*ov; b.x+=nx*ov; b.z+=nz*ov;
+            const rel=(b.vx-a.vx)*nx+(b.vz-a.vz)*nz;
+            if(rel<0){
+              const jimp=-(1+0.96)*rel/2;
+              a.vx-=nx*jimp; a.vz-=nz*jimp;
+              b.vx+=nx*jimp; b.vz+=nz*jimp;
+              if(res.firstHit===null){
+                if(a.n===0) res.firstHit=b.n;
+                else if(b.n===0) res.firstHit=a.n;
+              }
+            }
+          }
+        }
+      }
+      for(const b of sim){
+        if(b.state!=='live') continue;
+        const cornerZ = Math.abs(b.z) > H/2 - CORNER_MOUTH;
+        if(!cornerZ){
+          if(b.x> Wx){ b.x= Wx; if(b.vx>0)b.vx*=-0.72; b.vz*=0.94; }
+          if(b.x<-Wx){ b.x=-Wx; if(b.vx<0)b.vx*=-0.72; b.vz*=0.94; }
+        }
+        const cornerX = Math.abs(b.x) > W/2 - CORNER_MOUTH;
+        const sideX   = Math.abs(b.x) < SIDE_MOUTH;
+        if(!cornerX && !sideX){
+          if(b.z> Hz){ b.z= Hz; if(b.vz>0)b.vz*=-0.72; b.vx*=0.94; }
+          if(b.z<-Hz){ b.z=-Hz; if(b.vz<0)b.vz*=-0.72; b.vx*=0.94; }
+        }
+        let nd2=1e9;
+        for(const p of POCKETS){
+          const d2=(p.x-b.x)**2+(p.z-b.z)**2;
+          if(d2<nd2) nd2=d2;
+        }
+        if(nd2<POCKET_R*POCKET_R || Math.abs(b.x)>W/2+0.012 || Math.abs(b.z)>H/2+0.012){
+          if(b.n===0) res.cuePot = true;
+          else res.potted.push(b.n);
+          b.state='potted';
+          b.vx=b.vz=0;
+        }
+      }
+    }
+    if(!moving) break;
+  }
+  res.cueX=cue.x; res.cueZ=cue.z;
+  return res;
+}
+
+/* ---- 结果评分：进球 + 犯规规避 + 下一杆走位 ---- */
+function scoreOutcome(res, group, open){
+  let s = 0;
+  if(res.cuePot) s -= 800;
+  if(res.firstHit===null) s -= 600;
+  else if(group && !open){
+    const ownBefore = balls.filter(b=>b.n>0 && b.state==='live' && groupOf(b.n)===group).length;
+    if(res.firstHit===8 && ownBefore>0) s -= 500;
+    else if(res.firstHit!==8 && groupOf(res.firstHit)!==group) s -= 450;
+  }
+  const potted8 = res.potted.includes(8);
+  for(const n of res.potted){
+    if(n===8) continue;
+    if(group && !open) s += (groupOf(n)===group) ? 120 : -150;
+    else s += 110;                                   // 开台期进球即优势
+  }
+  if(potted8){
+    const ownBefore = group ? balls.filter(b=>b.n>0 && b.state==='live' && groupOf(b.n)===group).length : 99;
+    const legal = group && !open && ownBefore===0 && !res.cuePot;
+    s += legal ? 5000 : -2500;
+  }
+  // 走位：预演结果里白球是否给下一杆留了机会
+  if(!potted8 && !res.cuePot){
+    const next = bestShotOn(res.balls, res.cueX, res.cueZ, group, open);
+    if(next) s += next.score*45;
+  }
+  return s;
+}
+
 function aiPlan(){
   const cue = balls[0];
   if(breakShot){
     const aim = Math.atan2((Math.random()-0.5)*0.06, W/4-cue.x+0.001);
     return {aim, power:0.92+Math.random()*0.08};
   }
-  const s = bestShotFor(cue.x, cue.z);
-  if(s){
-    // 误差随距离增大：白球离目标越远越不准
-    const tgt = balls.find(b=>b.n===s.target);
-    const dist = tgt ? Math.hypot(tgt.x-cue.x, tgt.z-cue.z) : 0.5;
-    const err = AI_ERR[aiLevel] * (0.5 + dist*0.9);
-    s.aim += (Math.random()*2-1)*err;
-    s.power = clamp(s.power + (Math.random()*2-1)*AI_JIT[aiLevel], 0.22, 1);
-    return s;
+  const g = players[current].group, open = tableOpen;
+  // 1) 几何候选：球×袋口，双路径无遮挡
+  const cands = [];
+  for(const b of legalTargetsOn(balls,g,open)){
+    for(const p of POCKETS){
+      const pdx=p.x-b.x, pdz=p.z-b.z, pd=Math.hypot(pdx,pdz);
+      if(pd<1e-6) continue;
+      const ux=pdx/pd, uz=pdz/pd;
+      const gx=b.x-ux*BR, gz=b.z-uz*BR;
+      if(Math.abs(gx)>W/2+0.005 || Math.abs(gz)>H/2+0.005) continue;
+      const cdx=gx-cue.x, cdz=gz-cue.z, cd=Math.hypot(cdx,cdz);
+      if(cd<BR*0.6) continue;
+      const cut=(cdx/cd)*ux+(cdz/cd)*uz;
+      if(cut<0.18) continue;
+      if(!pathClearOn(balls,cue.x,cue.z,gx,gz,0,b.n)) continue;
+      if(!pathClearOn(balls,b.x,b.z,p.x,p.z,b.n,0)) continue;
+      cands.push({aim:Math.atan2(cdz,cdx),
+                  power:clamp(0.26+(cd+pd)*0.33,0.24,0.9),
+                  score:cut*2.2-cd*0.55-pd*0.45});
+    }
   }
-  // 没有好球：安全球，直接薄打最近的合法球
-  const ts = legalTargets();
-  if(ts.length){
-    let nb=null, nd=1e9;
-    for(const b of ts){ const d=(b.x-cue.x)**2+(b.z-cue.z)**2; if(d<nd){nd=d;nb=b;} }
-    let aim = Math.atan2(nb.z-cue.z, nb.x-cue.x);
-    aim += (Math.random()-0.5)*0.04;
-    return {aim, power:0.30+Math.random()*0.15};
+  cands.sort((a,b)=>b.score-a.score);
+  // 2) 模拟预演（带本难度的执行误差，评估真实期望）
+  let best = null;
+  for(const c of cands.slice(0, AI_PLANS[aiLevel])){
+    const err = AI_ERR[aiLevel]*(0.6+Math.random()*0.8);
+    const aim = c.aim + (Math.random()*2-1)*err;
+    const pw  = clamp(c.power+(Math.random()*2-1)*AI_JIT[aiLevel], 0.22, 1);
+    const res = simulateShot(cue.x, cue.z, aim, pw);
+    const sc  = scoreOutcome(res, g, open) + c.score*10;
+    if(!best || sc>best.sc) best = {sc, aim, power:pw};
   }
+  // 3) 安全球：轻碰己方球，避免送自由球
+  const ts = legalTargetsOn(balls,g,open);
+  for(let i=0;i<(aiLevel===2?3:1);i++){
+    if(!ts.length) break;
+    const b = ts[Math.floor(Math.random()*ts.length)];
+    const aim = Math.atan2(b.z-cue.z, b.x-cue.x) + (Math.random()-0.5)*0.05;
+    const pw = 0.22+Math.random()*0.12;
+    const res = simulateShot(cue.x, cue.z, aim, pw);
+    const sc = scoreOutcome(res, g, open) + 3;      // 同分时优先轻碰
+    if(!best || sc>best.sc) best = {sc, aim, power:pw};
+  }
+  if(best) return best;
   return {aim:Math.random()*Math.PI*2, power:0.45};
 }
 // AI 自由球摆位：采样若干位置，选进攻机会最好的
 function aiPlaceCue(){
   const cue = balls[0];
+  const g = players[current].group, open = tableOpen;
   let best = null;
   for(let i=0;i<90;i++){
     const x=(Math.random()*2-1)*(Wx-0.02), z=(Math.random()*2-1)*(Hz-0.02);
     if(balls.some(b=>b.n!==0 && b.state==='live' && (b.x-x)**2+(b.z-z)**2<(BR*1.1)**2)) continue;
-    const s = bestShotFor(x,z);
+    const s = bestShotOn(balls,x,z,g,open);
     if(s && (!best || s.score>best.score)) best = {x,z,score:s.score};
   }
   if(best){ cue.x=best.x; cue.z=best.z; }
@@ -909,7 +1086,7 @@ function updateAI(dt){
     $('powerbar').style.width = (power*100).toFixed(1)+'%';
     if(power >= aiPhase.plan.power - 0.001){
       power = aiPhase.plan.power;
-      shoot(power);
+      shoot(power, 0, 0);
     }
   }
 }
@@ -1088,7 +1265,7 @@ renderer.domElement.addEventListener('pointerdown', e=>{
 window.addEventListener('pointerup', e=>{
   if(e.button===2){ orbiting=false; return; }
   if(e.button===0 && state==='charging' && humanControls()){
-    if(power>0.04) shoot(power);
+    if(power>0.04) shoot(power, spinX, spinY);
     else { state='aiming'; power=0; $('powerbar').style.width='0%'; }
   }
 });
@@ -1104,10 +1281,42 @@ window.addEventListener('keydown', e=>{
   if(k==='f') toggleFollow();
   if(k==='r' && state!=='menu') startGame(mode);
   if(k==='t') topView=!topView;
+  if(k==='i'){ spinY=clamp(spinY+0.1,-SPIN_MAX,SPIN_MAX); updateSpinUI(); }
+  if(k==='k'){ spinY=clamp(spinY-0.1,-SPIN_MAX,SPIN_MAX); updateSpinUI(); }
+  if(k==='j'){ spinX=clamp(spinX-0.1,-SPIN_MAX,SPIN_MAX); updateSpinUI(); }
+  if(k==='l'){ spinX=clamp(spinX+0.1,-SPIN_MAX,SPIN_MAX); updateSpinUI(); }
+  if(k==='c'){ spinX=spinY=0; updateSpinUI(); }
   if(k.startsWith('arrow')) e.preventDefault();
 });
 window.addEventListener('keyup', e=>keys.delete(e.key.toLowerCase()));
 window.addEventListener('blur', ()=>keys.clear());
+
+/* ---- 击球点（杆法）控件 ---- */
+const padEl = $('spinpad');
+let padDrag = false;
+function updateSpinUI(){
+  const r = padEl.clientWidth/2 || 36;
+  $('spindot').style.left = (r + spinX*r*0.8 - 6) + 'px';
+  $('spindot').style.top  = (r - spinY*r*0.8 - 6) + 'px';
+  let name = spinY>0.15 ? '高杆' : (spinY<-0.15 ? '低杆' : '中杆');
+  if(spinX>0.15) name += '·右塞';
+  else if(spinX<-0.15) name += '·左塞';
+  $('spinname').textContent = name;
+}
+function setSpinFromEvent(e){
+  const rect = padEl.getBoundingClientRect();
+  let dx = (e.clientX - rect.left - rect.width/2)/(rect.width/2);
+  let dy = -(e.clientY - rect.top - rect.height/2)/(rect.height/2);
+  const m = Math.hypot(dx,dy);
+  if(m > SPIN_MAX){ dx *= SPIN_MAX/m; dy *= SPIN_MAX/m; }
+  spinX = dx; spinY = dy;
+  updateSpinUI();
+}
+padEl.addEventListener('pointerdown', e=>{ padDrag=true; padEl.setPointerCapture(e.pointerId); setSpinFromEvent(e); });
+padEl.addEventListener('pointermove', e=>{ if(padDrag) setSpinFromEvent(e); });
+padEl.addEventListener('pointerup', ()=>padDrag=false);
+padEl.addEventListener('dblclick', ()=>{ spinX=spinY=0; updateSpinUI(); });
+updateSpinUI();
 window.addEventListener('resize', ()=>{
   camera.aspect = innerWidth/innerHeight;
   camera.updateProjectionMatrix();
@@ -1120,6 +1329,7 @@ function animate(){
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.033);
   sndBudget = 4;
+  $('spinwrap').style.display = ((state==='aiming'||state==='charging') && humanControls()) ? 'flex' : 'none';
   // 方向键 / A·D 精细微调瞄准（蓄力时也可用）
   if((state==='aiming'||state==='charging') && humanControls()){
     const FINE = 0.0009;
