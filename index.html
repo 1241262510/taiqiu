@@ -91,6 +91,18 @@
   #ovMenu{border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#ccc}
   #ovMenu:hover{background:rgba(255,255,255,.16)}
   .off{display:none!important}
+  #helpPanel{position:fixed;inset:0;z-index:25;display:none;align-items:center;justify-content:center;
+    background:rgba(6,6,12,.8);backdrop-filter:blur(6px)}
+  #helpPanel.open{display:flex}
+  #helpBox{background:rgba(18,18,26,.96);border:1px solid rgba(255,255,255,.15);border-radius:16px;
+    padding:26px 34px;max-width:560px;max-height:80vh;overflow:auto;color:#ddd;font-size:14.5px;line-height:2}
+  #helpBox h2{margin:0 0 8px;color:#ffd54a;font-size:20px}
+  #helpBox h3{margin:14px 0 4px;color:#ffe08a;font-size:15.5px}
+  #helpBox table{border-collapse:collapse;width:100%}
+  #helpBox td{padding:3px 8px;border-bottom:1px solid rgba(255,255,255,.07)}
+  #helpBox td:first-child{color:#9fd;white-space:nowrap}
+  #helpClose{cursor:pointer;margin-top:14px;padding:8px 30px;border-radius:10px;
+    border:1px solid #ffd54a88;background:rgba(255,213,74,.15);color:#ffe08a;font-size:15px}
   #vig{position:fixed;inset:0;pointer-events:none;z-index:5;
     background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.5))}
 </style>
@@ -112,7 +124,39 @@
   <button id="btnFollow">视角跟随: 开 (F)</button>
   <button id="btnView">俯视 (T)</button>
   <button id="btnVol">🔊 音量</button>
+  <button id="btnHelp">帮助 (H)</button>
   <button id="btnReset">重新开始 (R)</button>
+</div>
+<div id="helpPanel">
+  <div id="helpBox">
+    <h2>🎱 3D 台球 · 操作说明</h2>
+    <h3>基本操作</h3>
+    <table>
+      <tr><td>鼠标移动 / 拖动</td><td>粗瞄准（蓄力时自动锁定）</td></tr>
+      <tr><td>← → / A D</td><td>精细微调瞄准</td></tr>
+      <tr><td>按住左键 → 松开</td><td>蓄力 → 击球</td></tr>
+      <tr><td>击球点圆盘</td><td>拖动设杆法：高杆/低杆/左塞/右塞（I/K/J/L，C 复位）</td></tr>
+      <tr><td>右键拖动 / 滚轮</td><td>旋转 / 缩放视角</td></tr>
+    </table>
+    <h3>快捷键</h3>
+    <table>
+      <tr><td>F</td><td>锁定视角（画面不随瞄准旋转）</td></tr>
+      <tr><td>T</td><td>俯视 / 侧视切换</td></tr>
+      <tr><td>U</td><td>悔棋（回退到本次出杆前）</td></tr>
+      <tr><td>R</td><td>重新开始</td></tr>
+      <tr><td>H</td><td>本帮助</td></tr>
+    </table>
+    <h3>触屏操作</h3>
+    <table>
+      <tr><td>拖动台面</td><td>瞄准</td></tr>
+      <tr><td>右侧滑条</td><td>按住蓄力，松手击球</td></tr>
+      <tr><td>双指开合</td><td>缩放</td></tr>
+    </table>
+    <h3>8球规则要点</h3>
+    首颗合法落袋彩球决定球组（纯色 1-7 / 花色 9-15）· 清完己方球组才能打黑八 ·
+    白球落袋 / 空杆 / 先击对方球 = 犯规，对方获自由球任意摆位 · 开球进黑八重摆。
+    <br><button id="helpClose">知道了</button>
+  </div>
 </div>
 <div class="hud" id="volPanel">
   <label>🔊 音效 <input type="range" id="volSfx" min="0" max="100" value="80"></label>
@@ -136,6 +180,9 @@
       <button class="modeBtn" data-mode="practice">练习模式</button>
       <button class="modeBtn" data-mode="ai">🤖 人机对战</button>
       <button class="modeBtn" data-mode="pvp">👥 双人对战</button>
+    </div>
+    <div class="modeRow" id="continueRow" style="display:none">
+      <button class="modeBtn" id="btnContinue" style="border-color:#7ec8ff88;color:#aee0ff">▶ 继续上次对局</button>
     </div>
     <div class="diffRow">电脑难度
       <button class="diffBtn" data-d="0">简单</button>
@@ -421,6 +468,82 @@ scene.add(floor);
   scene.add(glow);
 }
 
+/* ================= 球面环境反射（CubeCamera） ================= */
+const cubeRT = new THREE.WebGLCubeRenderTarget(128, {generateMipmaps:true, minFilter:THREE.LinearMipmapLinearFilter});
+const cubeCam = new THREE.CubeCamera(0.2, 10, cubeRT);
+scene.add(cubeCam);
+let cubeCamTimer = -1;   // 每隔几秒重渲染一次（静态场景足够）
+function updateEnvMap(dt){
+  cubeCamTimer += dt;
+  if(cubeCamTimer < 0 || cubeCamTimer > 3){
+    cubeCamTimer = 0;
+    cubeCam.position.set(0, 0.35, 0);
+    // 反射时隐藏所有球，避免自反射闪烁
+    const vis = balls.map(b=>b.mesh.visible);
+    balls.forEach(b=>b.mesh.visible=false);
+    cubeCam.update(renderer, scene);
+    balls.forEach((b,i)=>b.mesh.visible=vis[i]);
+    ballEnvMat = new THREE.MeshStandardMaterial({roughness:.15, metalness:.25, envMap:cubeRT.texture, envMapIntensity:.65});
+  }
+}
+let ballEnvMat = null;
+// 给每球叠加反射：用 onBeforeCompile 注入 envMap（简单可靠：材质 envMap 直接指向 cubeRT）
+function applyEnvToBalls(){
+  if(!ballEnvMat) return;
+  balls.forEach(b=>{
+    const m = b.mesh.material;
+    if(m.envMap !== cubeRT.texture){
+      m.envMap = cubeRT.texture;
+      m.envMapIntensity = 0.55;
+      m.roughness = 0.18;
+      m.needsUpdate = true;
+    }
+  });
+}
+
+/* ================= 粒子特效（撞击尘/进球金光） ================= */
+const FX_MAX = 220;
+const fxGeo = new THREE.BufferGeometry();
+const fxPos = new Float32Array(FX_MAX*3);
+const fxCol = new Float32Array(FX_MAX*3);
+const fxVel = new Float32Array(FX_MAX*3);
+const fxLife = new Float32Array(FX_MAX);
+fxGeo.setAttribute('position', new THREE.BufferAttribute(fxPos, 3));
+fxGeo.setAttribute('color', new THREE.BufferAttribute(fxCol, 3));
+const fxMat = new THREE.PointsMaterial({size:0.012, vertexColors:true, transparent:true, opacity:.9, depthWrite:false});
+const fxPoints = new THREE.Points(fxGeo, fxMat);
+fxPoints.frustumCulled = false;
+scene.add(fxPoints);
+let fxCursor = 0;
+function fxSpawn(x,y,z, count, spread, up, col){
+  for(let i=0;i<count;i++){
+    const id = fxCursor++ % FX_MAX;
+    fxPos[id*3]=x; fxPos[id*3+1]=y; fxPos[id*3+2]=z;
+    fxVel[id*3]   = (Math.random()-0.5)*spread;
+    fxVel[id*3+1] = Math.random()*up + up*0.3;
+    fxVel[id*3+2] = (Math.random()-0.5)*spread;
+    fxCol[id*3]=col[0]; fxCol[id*3+1]=col[1]; fxCol[id*3+2]=col[2];
+    fxLife[id]=0.5+Math.random()*0.35;
+  }
+}
+function fxUpdate(dt){
+  for(let i=0;i<FX_MAX;i++){
+    if(fxLife[i]<=0){ fxPos[i*3+1] = -10; continue; }
+    fxLife[i] -= dt;
+    fxVel[i*3+1] -= 1.4*dt;                      // 重力
+    fxPos[i*3]   += fxVel[i*3]*dt;
+    fxPos[i*3+1] += fxVel[i*3+1]*dt;
+    fxPos[i*3+2] += fxVel[i*3+2]*dt;
+    if(fxPos[i*3+1] < 0.005){ fxPos[i*3+1]=0.005; fxVel[i*3+1]*=-0.3; fxVel[i*3]*=0.6; fxVel[i*3+2]*=0.6; }
+  }
+  fxGeo.attributes.position.needsUpdate = true;
+  fxGeo.attributes.color.needsUpdate = true;
+}
+// 击球点尘雾 / 进球金光
+function fxShotHit(x,z,strength){ fxSpawn(x,R,z, Math.min(14,4+strength*8), 0.25*strength, 0.12, [0.95,0.92,0.85]); }
+function fxBallHit(x,z,strength){ fxSpawn(x,R,z, Math.min(10,3+strength*6), 0.18*strength, 0.09, [0.85,0.85,0.8]); }
+function fxPocket(p){ fxSpawn(p.x, 0.03, p.z, 22, 0.16, 0.22, [1.0,0.85,0.3]); }
+
 /* ================= 球 ================= */
 const ballGeo = new THREE.SphereGeometry(R, 32, 32);
 const balls = [];
@@ -580,9 +703,52 @@ let bgmNodes = null;
     if(typeof s.bgm==='number') volBgm=s.bgm;
   }catch(e){}
 })();
-function saveVol(){
-  try{ localStorage.setItem('pool_vol', JSON.stringify({sfx:volSfx,bgm:volBgm})); }catch(e){}
+
+/* ================= 局面存档 ================= */
+function saveGame(){
+  if(state==='menu' || state==='gameover' || state==='replay') return;
+  try{
+    localStorage.setItem('pool_save', JSON.stringify({
+      mode, matchTarget, wins: wins.slice(),
+      balls: balls.map(b=>({x:b.x,z:b.z,state:b.state})),
+      current, tableOpen, breakShot,
+      groups:[players[0].group,players[1].group],
+      shots, pottedCount, savedAt: Date.now()
+    }));
+  }catch(e){}
 }
+function loadGame(){
+  try{
+    const s = JSON.parse(localStorage.getItem('pool_save')||'null');
+    if(!s || Date.now() - s.savedAt > 7*24*3600*1000) return false;   // 一周过期
+    if(s.mode!=='ai' && s.mode!=='pvp' && s.mode!=='practice') return false;
+    // 恢复局面（复用悔棋的 restore 逻辑思路）
+    balls.forEach((b,i)=>{
+      b.x=s.balls[i].x; b.z=s.balls[i].z; b.vx=b.vz=0;
+      b.state=s.balls[i].state; b.y=R;
+      b.sx=b.sy=0; b.spinApplied=true;
+      b.mesh.visible=b.state!=='potted';
+      b.mesh.position.set(b.x,R,b.z);
+    });
+    mode=s.mode; matchTarget=s.matchTarget; wins=s.wins.slice();
+    players[0].name='你'; players[0].isAI=false;
+    players[1].name = mode==='ai'?'电脑':'玩家 2';
+    players[1].isAI = mode==='ai';
+    players[0].group=s.groups[0]; players[1].group=s.groups[1];
+    current=s.current; tableOpen=s.tableOpen; breakShot=s.breakShot;
+    shots=s.shots; pottedCount=s.pottedCount;
+    undoStack=[]; replay=null; recorder=null; aiPhase=null;
+    state='aiming'; power=0; spinX=spinY=0;
+    $('overlay').classList.add('hidden');
+    startTurn(false);
+    showMsg('已恢复上次对局');
+    return true;
+  }catch(e){ return false; }
+}
+function clearSave(){ try{ localStorage.removeItem('pool_save'); }catch(e){} }
+// 自动保存时机：每杆结算后、页面隐藏/关闭前
+window.addEventListener('visibilitychange', ()=>{ if(document.hidden) saveGame(); });
+window.addEventListener('beforeunload', saveGame);
 const vSfx = ()=>volSfx;   // 各 snd* 通过此系数缩放
 
 function tone(freq, dur, vol, type, slideTo){
@@ -841,6 +1007,12 @@ function showMenu(){
   $('menu').classList.remove('off');
   $('ovText').classList.add('off');
   $('ovBtns').classList.add('off');
+  // 有存档则显示“继续”
+  try{
+    const s = JSON.parse(localStorage.getItem('pool_save')||'null');
+    const valid = s && Date.now()-s.savedAt < 7*24*3600*1000;
+    $('continueRow').style.display = valid ? 'flex' : 'none';
+  }catch(e){ $('continueRow').style.display='none'; }
 }
 function showGameOver(title, html, winnerIdx){
   if(replay) return;                       // 回放中不重复触发
@@ -901,8 +1073,14 @@ $('ovBtn').addEventListener('click', ()=>{
 $('ovMenu').addEventListener('click', showMenu);
 $('btnReset').addEventListener('click', e=>{ e.stopPropagation(); if(state!=='menu') startGame(mode); });
 $('btnUndo').addEventListener('click', e=>{ e.stopPropagation(); doUndo(); });
+$('btnContinue').addEventListener('click', ()=>{ ensureAudio(); if(!loadGame()) showMsg('存档已失效'); });
 /* ---- 音量面板 ---- */
 const vpEl = $('volPanel');
+$('btnHelp').addEventListener('click', e=>{ e.stopPropagation(); $('helpPanel').classList.add('open'); });
+$('helpClose').addEventListener('click', ()=> $('helpPanel').classList.remove('open'));
+function saveVol(){
+  try{ localStorage.setItem('pool_vol', JSON.stringify({sfx:volSfx,bgm:volBgm})); }catch(e){}
+}
 $('btnVol').addEventListener('click', e=>{
   e.stopPropagation();
   vpEl.style.display = vpEl.style.display==='flex' ? 'none' : 'flex';
@@ -980,6 +1158,8 @@ function startTurn(first){
       setTimeout(()=>{ $('snookerBadge').style.display='none'; }, 3500);
     }
   }
+  // 开局第一杆不存档（避免覆盖有效进度），之后每回合自动保存
+  if(!first || shots>0) saveGame();
 }
 function shoot(p, sx, sy){
   const cue = balls[0];
@@ -1007,6 +1187,8 @@ function shoot(p, sx, sy){
   };
   updateHUD();
   sndCue(p);
+  fxShotHit(cue.x - Math.cos(aimA)*R, cue.z - Math.sin(aimA)*R, 0.4+p);
+  cueRetract = 0;           // 球杆收回动画
   state = 'shooting';
   recorderStart();      // 开始记录本杆轨迹
   aiPhase = null;
@@ -1182,6 +1364,7 @@ function physics(dt){
             const jimp=-(1+0.96)*rel/2;
             a.vx-=nx*jimp; a.vz-=nz*jimp;
             b.vx+=nx*jimp; b.vz+=nz*jimp;
+            if(Math.abs(rel)>0.25) fxBallHit((a.x+b.x)/2, (a.z+b.z)/2, Math.abs(rel));
             // 记录白球首个接触的球（用于犯规判定）
             if(shotCtx && shotCtx.firstHit===null){
               if(a.n===0) shotCtx.firstHit = b.n;
@@ -1230,6 +1413,7 @@ function physics(dt){
         b.state='fall';
         b.pocket=near;
         b.vx=b.vz=0;
+        if(near) fxPocket(near);
       }
     }
   }
@@ -1451,15 +1635,40 @@ function aiPlan(){
     const sc  = scoreOutcome(res, g, open) + c.score*10;
     if(!best || sc>best.sc) best = {sc, aim, power:pw};
   }
-  // 3) 安全球：轻碰己方球，避免送自由球
+  // 3) 防守：轻碰己方球 + 做障碍评估（预测对手是否被 snooker）
   const ts = legalTargetsOn(balls,g,open);
-  for(let i=0;i<(aiLevel===2?3:1);i++){
+  for(let i=0;i<(aiLevel===2?4:2);i++){
     if(!ts.length) break;
     const b = ts[Math.floor(Math.random()*ts.length)];
     const aim = Math.atan2(b.z-cue.z, b.x-cue.x) + (Math.random()-0.5)*0.05;
     const pw = 0.22+Math.random()*0.12;
     const res = simulateShot(cue.x, cue.z, aim, pw);
-    const sc = scoreOutcome(res, g, open) + 3;      // 同分时优先轻碰
+    let sc = scoreOutcome(res, g, open) + 3;      // 同分时优先轻碰
+    // 对手被做障碍 → 额外加分（困难 AI 才评估）
+    if(aiLevel===2 && !res.cuePot && res.firstHit!==null){
+      const oppGroup = players[1-current].group;
+      const oppLive = res.balls.filter(x=>x.n>0 && x.state==='live' &&
+        (open || !oppGroup ? x.n!==8 : groupOf(x.n)===oppGroup));
+      if(oppLive.length){
+        const ox=res.balls[0].x, oz=res.balls[0].z;   // 预演后白球位
+        let blocked=0;
+        for(const t of oppLive){
+          const dx=t.x-ox, dz=t.z-oz, d=Math.hypot(dx,dz);
+          if(d<1e-6) continue;
+          let hit=false;
+          for(const o of res.balls){
+            if(o.n===0 || o===t || o.state!=='live') continue;
+            const px=o.x-ox, pz=o.z-oz;
+            const tt=(px*dx+pz*dz)/(d*d);
+            if(tt<=0.02||tt>=0.98) continue;
+            const cx2=ox+dx*tt, cz2=oz+dz*tt;
+            if((o.x-cx2)**2+(o.z-cz2)**2 < (BR*0.99)**2){ hit=true; break; }
+          }
+          if(hit) blocked++;
+        }
+        if(blocked===oppLive.length) sc += 260;     // 成功做障碍，大加分
+      }
+    }
     if(!best || sc>best.sc) best = {sc, aim, power:pw};
   }
   if(best) return best;
@@ -1583,8 +1792,17 @@ function updateGuide(){
 
 /* ================= 球杆更新 ================= */
 const tmpDir = new THREE.Vector3(), X_AXIS = new THREE.Vector3(1,0,0);
+let cueRetract = -1;   // >0 播放收回动画
 function updateCue(dt){
   if(replay){ cueGroup.visible=false; return; }
+  // 收回动画：击球后球杆沿击球方向后退并淡出
+  if(cueRetract >= 0){
+    cueRetract += dt;
+    const k = Math.min(1, cueRetract/0.5);
+    cueTilt.position.z = k*0.35;
+    if(k>=1){ cueRetract=-1; cueTilt.position.z=0; cueGroup.visible=false; }
+    else { cueGroup.visible = true; return; }
+  }
   const cue=balls[0];
   const show = (state==='aiming'||state==='charging') && cue.state==='live';
   let pull = power*0.25 + 0.004*Math.sin(performance.now()*0.003);
@@ -1736,6 +1954,7 @@ window.addEventListener('keydown', e=>{
   const k = e.key.toLowerCase();
   keys.add(k);
   if(k==='u') doUndo();
+  if(k==='h') $('helpPanel').classList.toggle('open');
   if(k==='f') toggleFollow();
   if(k==='r' && state!=='menu') startGame(mode);
   if(k==='t') topView=!topView;
@@ -1871,6 +2090,9 @@ function animate(){
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.033);
   sndBudget = 4;
+  updateEnvMap(dt);
+  applyEnvToBalls();
+  fxUpdate(dt);
   $('spinwrap').style.display = ((state==='aiming'||state==='charging') && humanControls()) ? 'flex' : 'none';
   // 方向键 / A·D 精细微调瞄准（蓄力时也可用）
   if((state==='aiming'||state==='charging') && humanControls()){
@@ -1885,10 +2107,10 @@ function animate(){
     $('powerbar').style.width = (power*100).toFixed(1)+'%';
   }
   updateAI(dt);
-  if(state==='shooting'){
+    if(state==='shooting'){
     physics(dt);
     if(recorder) recorderTick(dt);
-    if(allStopped()){ recorder=null; afterShot(); }
+    if(allStopped()){ recorder=null; afterShot(); saveGame(); }
   }else if(state==='replay'){
     updateReplay(dt);
   }else{
