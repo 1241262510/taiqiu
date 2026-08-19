@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>3D 台球 · Pool</title>
+<title>3D 台球 · 8球规则</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#0b0b0f;
     font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
@@ -14,9 +14,17 @@
     background:rgba(15,15,22,.6);border:1px solid rgba(255,255,255,.08);border-radius:12px;
     padding:8px 20px;backdrop-filter:blur(8px);font-size:15px;white-space:nowrap}
   #topbar b{color:#ffd54a;font-size:18px}
+  #players{top:64px;left:14px;display:flex;flex-direction:column;gap:8px}
+  .pcard{display:flex;align-items:center;gap:10px;background:rgba(15,15,22,.6);
+    border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:8px 14px;
+    font-size:14px;min-width:170px;transition:border-color .3s, box-shadow .3s}
+  .pcard.active{border-color:#ffd54a;box-shadow:0 0 14px rgba(255,213,74,.35)}
+  .pcard .picon{font-size:20px}
+  .pcard .pname{font-weight:600;font-size:15px}
+  .pcard .pgroup{margin-left:auto;font-size:12.5px;color:#cfcfd8}
   #msg{top:70px;left:50%;transform:translateX(-50%);font-size:17px;padding:8px 22px;border-radius:10px;
     background:rgba(18,18,26,.78);border:1px solid rgba(255,255,255,.12);opacity:0;
-    transition:opacity .35s;pointer-events:none;white-space:nowrap}
+    transition:opacity .35s;pointer-events:none;white-space:nowrap;z-index:11}
   #powerwrap{bottom:44px;left:50%;transform:translateX(-50%);width:340px;height:15px;border-radius:8px;
     background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);overflow:hidden}
   #powerbar{height:100%;width:0%;background:linear-gradient(90deg,#66bb6a,#ffd54a,#ef5350)}
@@ -25,14 +33,28 @@
   #btns button{cursor:pointer;background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.18);
     border-radius:10px;padding:7px 14px;font-size:14px;backdrop-filter:blur(6px)}
   #btns button:hover{background:rgba(255,255,255,.22)}
-  #overlay{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;gap:16px;align-items:center;
-    justify-content:center;background:rgba(6,6,12,.78);opacity:1;transition:opacity .5s}
+  #overlay{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;gap:18px;align-items:center;
+    justify-content:center;background:rgba(6,6,12,.82);opacity:1;transition:opacity .5s}
   #overlay.hidden{opacity:0;pointer-events:none}
-  #overlay h1{font-size:36px;margin:0;color:#ffd54a;text-shadow:0 2px 12px rgba(0,0,0,.6)}
-  #overlay p{color:#cfcfd8;font-size:16px;margin:0;line-height:1.9;text-align:center}
-  #ovBtn{cursor:pointer;font-size:17px;padding:10px 38px;border-radius:12px;border:1px solid #ffd54a88;
-    background:linear-gradient(180deg,rgba(255,213,74,.25),rgba(255,213,74,.08));color:#ffe08a}
+  #overlay h1{font-size:38px;margin:0;color:#ffd54a;text-shadow:0 2px 12px rgba(0,0,0,.6)}
+  #overlay p{color:#cfcfd8;font-size:15.5px;margin:0;line-height:1.9;text-align:center}
+  #menu .menuTitle{font-size:17px;color:#fff;margin:6px 0 2px}
+  .modeRow{display:flex;gap:14px;justify-content:center;margin:8px 0 4px}
+  .modeBtn{cursor:pointer;font-size:16px;padding:12px 26px;border-radius:12px;color:#eee;
+    border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06)}
+  .modeBtn:hover{border-color:#ffd54a;color:#ffe08a;background:rgba(255,213,74,.12)}
+  .diffRow{display:flex;gap:8px;align-items:center;justify-content:center;font-size:14px;color:#9aa;margin-top:8px}
+  .diffBtn{cursor:pointer;font-size:13px;padding:5px 14px;border-radius:8px;color:#bbb;
+    border:1px solid rgba(255,255,255,.18);background:transparent}
+  .diffBtn.sel{color:#ffd54a;border-color:#ffd54a}
+  .menuHint{font-size:12.5px;color:rgba(255,255,255,.45);margin-top:14px}
+  .ovBtns{display:flex;gap:14px}
+  #ovBtn,#ovMenu{cursor:pointer;font-size:16px;padding:10px 34px;border-radius:12px}
+  #ovBtn{border:1px solid #ffd54a88;background:linear-gradient(180deg,rgba(255,213,74,.25),rgba(255,213,74,.08));color:#ffe08a}
   #ovBtn:hover{background:rgba(255,213,74,.3)}
+  #ovMenu{border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#ccc}
+  #ovMenu:hover{background:rgba(255,255,255,.16)}
+  .off{display:none!important}
   #vig{position:fixed;inset:0;pointer-events:none;z-index:5;
     background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.5))}
 </style>
@@ -40,9 +62,13 @@
 <body>
 <div id="vig"></div>
 <div class="hud" id="topbar">
-  <span>进球 <b id="potted">0</b> / 15</span>
+  <span id="modeLabel">8球规则</span>
   <span>击球 <b id="shots">0</b> 杆</span>
   <span>剩余 <b id="remain">15</b> 球</span>
+</div>
+<div class="hud off" id="players">
+  <div class="pcard" id="p0"><span class="picon">🎱</span><span class="pname">玩家 1</span><span class="pgroup">待定</span></div>
+  <div class="pcard" id="p1"><span class="picon">🎯</span><span class="pname">玩家 2</span><span class="pgroup">待定</span></div>
 </div>
 <div class="hud" id="msg"></div>
 <div class="hud" id="btns">
@@ -51,13 +77,29 @@
   <button id="btnReset">重新开始 (R)</button>
 </div>
 <div class="hud" id="powerwrap"><div id="powerbar"></div></div>
-<div class="hud" id="tips">鼠标粗瞄准（蓄力时自动锁定）· 方向键 ←/→ 或 A/D 微调 · 按住左键蓄力，松开击球 · F 锁定视角（画面不转） · 右键拖动旋转 · 滚轮缩放</div>
+<div class="hud" id="tips">鼠标粗瞄准（蓄力时自动锁定）· 方向键 ←/→ 或 A/D 微调 · 按住左键蓄力，松开击球 · F 锁定视角 · 右键拖动旋转 · 滚轮缩放</div>
 <div id="overlay">
   <h1>🎱 3D 台球</h1>
-  <p>把 15 颗彩球全部送入球袋即可获胜！<br>
-     白球落袋算犯规（自动重置到开球点）。<br>
-     鼠标瞄准 → 按住左键蓄力 → 松开击球</p>
-  <button id="ovBtn">开始游戏</button>
+  <div id="menu">
+    <p class="menuTitle">选择游戏模式</p>
+    <div class="modeRow">
+      <button class="modeBtn" data-mode="practice">练习模式</button>
+      <button class="modeBtn" data-mode="ai">🤖 人机对战</button>
+      <button class="modeBtn" data-mode="pvp">👥 双人对战</button>
+    </div>
+    <div class="diffRow">电脑难度
+      <button class="diffBtn" data-d="0">简单</button>
+      <button class="diffBtn sel" data-d="1">普通</button>
+      <button class="diffBtn" data-d="2">困难</button>
+    </div>
+    <p class="menuHint">8球规则：打进己方球组全部彩球后才能打黑八 · 犯规后对方获得自由球<br>
+    练习模式：15 颗彩球全部落袋即获胜</p>
+  </div>
+  <p id="ovText" class="off"></p>
+  <div class="ovBtns off" id="ovBtns">
+    <button id="ovBtn">再来一局</button>
+    <button id="ovMenu">返回菜单</button>
+  </div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -293,6 +335,7 @@ function layoutBalls(){
   balls.forEach(b=>{ b.vx=b.vz=0; b.state='live'; b.y=R; b.mesh.visible=true; b.mesh.position.set(b.x,R,b.z); });
   const cue = balls[0];
   cue.x = -W/4; cue.z = 0;
+  cue.mesh.material.color.set(0xffffff);
   const order=[1, 9,2, 3,8,10, 11,4,5,12, 6,13,7,14,15];
   let k=0;
   const dx = BR*0.87 + 0.0006, dz = BR + 0.0008;
@@ -303,6 +346,18 @@ function layoutBalls(){
   }
 }
 layoutBalls();
+
+// 白球摆放时避免与其它球重叠
+function resolveCueOverlap(){
+  const cue = balls[0];
+  let tries=0;
+  while(tries++<80 && balls.some(b=>b!==cue && b.state==='live' &&
+        (b.x-cue.x)**2+(b.z-cue.z)**2 < (BR+0.002)**2)){
+    cue.z += 0.045;
+    if(Math.abs(cue.z)>Hz-0.01){ cue.z=0; cue.x-=0.05; }
+    if(cue.x<-Wx+0.01) cue.x=Wx-0.01;
+  }
+}
 
 /* ================= 球杆 ================= */
 const cueGroup = new THREE.Group();      // 位置/朝向容器
@@ -382,55 +437,129 @@ const sndPocket = ()=>{ tone(520, .16, .3, 'sine', 170); noiseBurst(.14, .22, 50
 const sndCue = p=>{ tone(2000, .035, .18+p*.15, 'triangle'); noiseBurst(.04, .12+p*.2, 2500); };
 
 /* ================= 游戏状态 ================= */
-let state = 'aiming';     // aiming | charging | shooting | gameover
+// state: menu | aiming | charging | shooting | placing | gameover
+let state = 'menu';
+let mode = 'practice';    // practice | ai | pvp
+let aiLevel = 1;          // 0 简单 / 1 普通 / 2 困难
 let power = 0;
 let aimA = 0;             // 实际瞄准角（平滑后，用于击球）
 let aimTarget = 0;        // 目标瞄准角（由鼠标/按键设定）
-const keys = new Set();   // 当前按住的按键
+const keys = new Set();
 let pottedCount = 0, shots = 0, foulPending = false;
 let topView = false;
-let cueAnim = null;       // 击球动画 {t, from}
+let cueAnim = null;
 let msgTimer = null;
 
+// 8球规则状态
+const players = [{name:'你', group:null, isAI:false},{name:'电脑', group:null, isAI:false}];
+let current = 0;          // 当前击球方 0/1
+let tableOpen = true;     // 球台开放（未分配球组）
+let breakShot = true;     // 是否开球杆
+let shotCtx = null;       // 本杆记录 {firstHit, potted[], cuePot, legal8}
+let placingValid = true;  // 自由球摆放位置是否合法
+let aiPhase = null;       // AI 状态机 {phase:think|aim|charge, t, place, plan}
+
 const $ = id=>document.getElementById(id);
+const groupOf = n => n===8 ? 'eight' : (n<8 ? 'solid' : 'stripe');
+const otherGroup = g => g==='solid' ? 'stripe' : 'solid';
+const liveCount = g => balls.filter(b=>b.n>0 && b.state==='live' && groupOf(b.n)===g).length;
+const isAITurn = ()=> mode==='ai' && current===1;
+const humanControls = ()=> state!=='menu' && !isAITurn();
+
+function groupLabel(p){
+  if(mode==='practice') return '';
+  if(tableOpen && !p.group) return '球台开放';
+  if(!p.group) return '待定';
+  const left = liveCount(p.group);
+  if(left===0) return '只剩黑八!';
+  return (p.group==='solid'?'纯色 1-7':'花色 9-15') + ` · 余${left}`;
+}
 function updateHUD(){
-  $('potted').textContent = pottedCount;
   $('shots').textContent  = shots;
-  $('remain').textContent = 15 - pottedCount;
+  $('remain').textContent = balls.filter(b=>b.n>0 && b.state==='live').length;
+  $('modeLabel').textContent = mode==='practice' ? '练习模式' : (mode==='ai' ? '人机对战' : '双人对战');
+  const panel = $('players');
+  if(mode==='practice'){ panel.classList.add('off'); return; }
+  panel.classList.remove('off');
+  players.forEach((p,i)=>{
+    const card = $('p'+i);
+    card.querySelector('.pname').textContent = p.name;
+    card.querySelector('.pgroup').textContent = groupLabel(p);
+    card.classList.toggle('active', current===i && state!=='gameover');
+  });
 }
 function showMsg(text, ms){
   const m = $('msg');
   m.textContent = text;
   m.style.opacity = 1;
   clearTimeout(msgTimer);
-  msgTimer = setTimeout(()=>{ m.style.opacity = 0; }, ms||1800);
+  msgTimer = setTimeout(()=>{ m.style.opacity = 0; }, ms||2000);
 }
-function setOverlay(title, text, btn){
+function showMenu(){
+  state = 'menu'; aiPhase = null;
   $('overlay').classList.remove('hidden');
-  $('overlay').querySelector('h1').textContent = title;
-  $('overlay').querySelector('p').innerHTML = text;
-  $('ovBtn').textContent = btn;
+  $('menu').classList.remove('off');
+  $('ovText').classList.add('off');
+  $('ovBtns').classList.add('off');
 }
-$('ovBtn').addEventListener('click', ()=>{
-  $('overlay').classList.add('hidden');
-  ensureAudio();
-  if(state==='gameover') resetGame();
+function showGameOver(title, html){
+  state = 'gameover';
+  aiPhase = null;
+  setGuideVisible(false);
+  updateHUD();
+  $('overlay').classList.remove('hidden');
+  $('menu').classList.add('off');
+  const t = $('ovText');
+  t.classList.remove('off');
+  t.innerHTML = `<b style="color:#ffd54a;font-size:22px">${title}</b><br>${html}`;
+  $('ovBtns').classList.remove('off');
+}
+document.querySelectorAll('.modeBtn').forEach(btn=>{
+  btn.addEventListener('click', ()=>{ ensureAudio(); startGame(btn.dataset.mode); });
 });
-$('btnReset').addEventListener('click', e=>{ e.stopPropagation(); resetGame(); });
+document.querySelectorAll('.diffBtn').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    aiLevel = +btn.dataset.d;
+    document.querySelectorAll('.diffBtn').forEach(b=>b.classList.toggle('sel', b===btn));
+  });
+});
+$('ovBtn').addEventListener('click', ()=> startGame(mode));
+$('ovMenu').addEventListener('click', showMenu);
+$('btnReset').addEventListener('click', e=>{ e.stopPropagation(); if(state!=='menu') startGame(mode); });
 $('btnView').addEventListener('click', e=>{ e.stopPropagation(); topView=!topView; });
 function toggleFollow(){
   camFollow = !camFollow;
-  if(!camFollow) frozenAz = camAz - userAz;   // 冻结当前方位，切换无跳变
+  if(!camFollow) frozenAz = camAz - userAz;
   $('btnFollow').textContent = '视角跟随: ' + (camFollow?'开':'关') + ' (F)';
 }
 $('btnFollow').addEventListener('click', e=>{ e.stopPropagation(); toggleFollow(); });
 
-function resetGame(){
+function startGame(m){
+  mode = m;
+  players[0].name = '你';
+  players[0].group = null; players[0].isAI = false;
+  players[1].name = m==='ai' ? '电脑' : '玩家 2';
+  players[1].group = null; players[1].isAI = (m==='ai');
+  current = 0; tableOpen = true; breakShot = true;
   pottedCount = 0; shots = 0; foulPending = false;
-  power = 0; state = 'aiming'; cueAnim = null;
+  power = 0; cueAnim = null; aiPhase = null; shotCtx = null;
+  aimTarget = aimA = 0;    // 朝向球堆（+x 方向）
   layoutBalls();
+  $('overlay').classList.add('hidden');
+  $('powerbar').style.width='0%';
+  startTurn(true);
+}
+function startTurn(first){
+  state = 'aiming'; power = 0;
+  $('powerbar').style.width='0%';
   updateHUD();
-  showMsg('开球！瞄准三角球堆吧');
+  const p = players[current];
+  if(isAITurn()){
+    aiPhase = {phase:'think', t:0, place:false, plan:null};
+    showMsg('电脑思考中…', 1500);
+  }else{
+    showMsg(first ? `${p.name} 开球！` : `轮到 ${p.name}`, 1600);
+  }
 }
 function shoot(p){
   const cue = balls[0];
@@ -438,53 +567,148 @@ function shoot(p){
   cue.vx = Math.cos(aimA)*sp;
   cue.vz = Math.sin(aimA)*sp;
   shots++;
+  // 记录本杆规则上下文
+  const g = players[current].group;
+  shotCtx = {
+    firstHit: null,
+    potted: [],
+    cuePot: false,
+    legal8: !!(g && !tableOpen && liveCount(g)===0)
+  };
   updateHUD();
   sndCue(p);
   state = 'shooting';
+  aiPhase = null;
   cueAnim = {t:0, from:p*0.25};
   setGuideVisible(false);
 }
+function onPotted(b){
+  sndPocket();
+  if(mode==='practice'){
+    if(b.n===0){ foulPending = true; showMsg('犯规！白球落袋'); }
+    else{
+      pottedCount++;
+      showMsg(`进球！${pottedCount} / 15`);
+    }
+  }else if(shotCtx){
+    if(b.n===0) shotCtx.cuePot = true;
+    else shotCtx.potted.push(b.n);
+  }
+}
 function afterShot(){
+  if(mode==='practice'){ afterShotPractice(); return; }
+  evalEightBall();
+}
+/* ---- 练习模式结算（保留原逻辑） ---- */
+function afterShotPractice(){
   if(foulPending){
     foulPending = false;
     const cue = balls[0];
     cue.state='live'; cue.mesh.visible=true; cue.y=R;
     cue.x=-W/4; cue.z=0;
-    // 避免与其它球重叠
-    let tries=0;
-    while(tries++<60 && balls.some(b=>b!==cue && b.state==='live' &&
-          (b.x-cue.x)**2+(b.z-cue.z)**2 < (BR+0.002)**2)){
-      cue.z += 0.045;
-      if(Math.abs(cue.z)>Hz-0.01){ cue.z=0; cue.x-=0.05; }
-    }
+    resolveCueOverlap();
     cue.vx=cue.vz=0;
     cue.mesh.position.set(cue.x, R, cue.z);
   }
-  if(pottedCount>=15){
-    state='gameover';
-    setOverlay('🎉 全部进球！', `你用了 <b>${shots}</b> 杆清台<br>再玩一局？`, '再来一局');
+  if(balls.filter(b=>b.n>0&&b.state==='live').length===0){
+    showGameOver('🎉 全部进球！', `你用了 <b>${shots}</b> 杆清台`);
     return;
   }
-  state='aiming';
-  power=0;
+  state='aiming'; power=0;
   $('powerbar').style.width='0%';
 }
-function onPotted(b){
-  if(b.n===0){
-    foulPending = true;
-    showMsg('犯规！白球落袋');
-  }else{
-    pottedCount++;
-    updateHUD();
-    showMsg(`进球！${pottedCount} / 15`);
+/* ---- 8球规则结算 ---- */
+function evalEightBall(){
+  const shooter = current, opp = 1-current;
+  const ctx = shotCtx; shotCtx = null;
+  const potted = ctx.potted;
+  const potted8 = potted.includes(8);
+  const wasBreak = breakShot;
+
+  // 黑八入袋 → 定胜负
+  if(potted8){
+    if(wasBreak){
+      // 开球进黑八：重新摆球，同一方重开
+      layoutBalls(); tableOpen = true; breakShot = true;
+      showMsg('开球黑八入袋，重新开局！', 2400);
+      startTurn(true);
+      return;
+    }
+    if(ctx.legal8 && !ctx.cuePot)
+      showGameOver(`🎉 ${players[shooter].name} 获胜！`, '合法打进黑八，漂亮！');
+    else
+      showGameOver(`🎉 ${players[opp].name} 获胜！`,
+        `${players[shooter].name} ${ctx.legal8?'击打黑八时白球落袋':'非法打进黑八'}，判负`);
+    return;
   }
-  sndPocket();
+
+  // 犯规判定
+  let foul = null;
+  if(ctx.cuePot) foul = '白球落袋';
+  else if(ctx.firstHit===null) foul = '空杆，未击中任何球';
+  else if(!wasBreak){
+    const g = players[shooter].group;
+    if(ctx.firstHit===8 && !ctx.legal8) foul = '提前击打黑八';
+    else if(g && !tableOpen && groupOf(ctx.firstHit)!=='eight' && groupOf(ctx.firstHit)!==g)
+      foul = '先击中对方球组';
+  }
+
+  // 进球效果
+  let continueTurn = false;
+  if(!foul){
+    if(wasBreak){
+      if(potted.length>0) continueTurn = true;
+    }else if(tableOpen && potted.length>0){
+      const g = groupOf(potted[0]);
+      players[shooter].group = g;
+      players[opp].group = otherGroup(g);
+      tableOpen = false;
+      continueTurn = true;
+      showMsg(`${players[shooter].name} 分到 ${g==='solid'?'纯色(1-7)':'花色(9-15)'}`, 2200);
+    }else if(potted.length>0){
+      const g = players[shooter].group;
+      if(potted.some(n=>groupOf(n)===g)) continueTurn = true;
+    }
+  }
+  breakShot = false;
+
+  if(foul){
+    current = opp;
+    updateHUD();
+    const p = players[opp];
+    if(p.isAI){
+      giveCueBall();
+      aiPhase = {phase:'think', t:0, place:true, plan:null};
+      state = 'aiming';
+      showMsg(`犯规：${foul} — 电脑获得自由球`, 2200);
+    }else{
+      giveCueBall();
+      state = 'placing';
+      showMsg(`犯规：${foul} — ${p.name} 自由球，移动白球后点击放置`, 3000);
+    }
+    return;
+  }
+  if(continueTurn){
+    showMsg(`${players[shooter].name} 进球，继续击球`, 1800);
+    startTurn(false);
+  }else{
+    current = opp;
+    startTurn(false);
+  }
+}
+// 犯规后归还白球（供摆放 / AI 摆位）
+function giveCueBall(){
+  const cue = balls[0];
+  cue.state='live'; cue.mesh.visible=true; cue.y=R;
+  cue.x=-W/4; cue.z=0; cue.vx=cue.vz=0;
+  resolveCueOverlap();
+  cue.mesh.position.set(cue.x, R, cue.z);
 }
 
 /* ================= 物理 ================= */
 function physics(dt){
   const SUB = 8, sdt = dt/SUB;
-  const up = new THREE.Vector3(0,1,0), axis = new THREE.Vector3();
+  const axis = new THREE.Vector3();
   for(let s=0;s<SUB;s++){
     // 移动 + 摩擦 + 滚动
     for(const b of balls){
@@ -495,7 +719,6 @@ function physics(dt){
         const ns = sp*Math.exp(-1.15*sdt) - 0.28*sdt;
         if(ns < 0.015){ b.vx=b.vz=0; }
         else { const k=ns/sp; b.vx*=k; b.vz*=k; }
-        // 滚动旋转
         axis.set(b.vz, 0, -b.vx).normalize();
         b.mesh.rotateOnWorldAxis(axis, sp*sdt/R);
       }
@@ -517,6 +740,11 @@ function physics(dt){
             const jimp=-(1+0.96)*rel/2;
             a.vx-=nx*jimp; a.vz-=nz*jimp;
             b.vx+=nx*jimp; b.vz+=nz*jimp;
+            // 记录白球首个接触的球（用于犯规判定）
+            if(shotCtx && shotCtx.firstHit===null){
+              if(a.n===0) shotCtx.firstHit = b.n;
+              else if(b.n===0) shotCtx.firstHit = a.n;
+            }
             sndHit(Math.abs(rel));
           }
         }
@@ -526,7 +754,6 @@ function physics(dt){
     for(const b of balls){
       if(b.state!=='live') continue;
       const cornerZ = Math.abs(b.z) > H/2 - CORNER_MOUTH;
-      // 左右库
       if(!cornerZ){
         if(b.x >  Wx){ b.x= Wx; if(b.vx>0){b.vx*=-0.72; b.vz*=0.94; sndRail(Math.abs(b.vx));} }
         if(b.x < -Wx){ b.x=-Wx; if(b.vx<0){b.vx*=-0.72; b.vz*=0.94; sndRail(Math.abs(b.vx));} }
@@ -537,7 +764,6 @@ function physics(dt){
         if(b.z >  Hz){ b.z= Hz; if(b.vz>0){b.vz*=-0.72; b.vx*=0.94; sndRail(Math.abs(b.vz));} }
         if(b.z < -Hz){ b.z=-Hz; if(b.vz<0){b.vz*=-0.72; b.vx*=0.94; sndRail(Math.abs(b.vz));} }
       }
-      // 落袋判定
       let near=null, nd2=1e9;
       for(const p of POCKETS){
         const d2=(p.x-b.x)**2+(p.z-b.z)**2;
@@ -570,17 +796,136 @@ function allStopped(){
     (b.state==='live' && b.vx===0 && b.vz===0));
 }
 
+/* ================= AI ================= */
+const AI_ERR  = [0.030, 0.012, 0.0045];   // 角度误差（弧度）
+const AI_JIT  = [0.16,  0.08,  0.04 ];    // 力度抖动
+
+function segHitsBall(x1,z1,x2,z2,b,rad){
+  const dx=x2-x1, dz=z2-z1, l2=dx*dx+dz*dz;
+  let t = l2>0 ? ((b.x-x1)*dx+(b.z-z1)*dz)/l2 : 0;
+  t = clamp(t,0,1);
+  const px=x1+dx*t, pz=z1+dz*t;
+  return (px-b.x)**2 + (pz-b.z)**2 < rad*rad;
+}
+function pathClear(x1,z1,x2,z2,ignoreA,ignoreB){
+  const rad = BR*0.98;
+  for(const b of balls){
+    if(b.state!=='live' || b.n===ignoreA || b.n===ignoreB) continue;
+    if(segHitsBall(x1,z1,x2,z2,b,rad)) return false;
+  }
+  return true;
+}
+function legalTargets(){
+  const g = players[current].group;
+  if(!g || tableOpen)
+    return balls.filter(b=>b.n>0 && b.n!==8 && b.state==='live');
+  const own = balls.filter(b=>b.state==='live' && groupOf(b.n)===g);
+  if(own.length===0) return balls.filter(b=>b.n===8 && b.state==='live');
+  return own;
+}
+// 从(cx,cz)出发的最佳进球路线 {score, aim, power}
+function bestShotFor(cx,cz){
+  let best = null;
+  for(const b of legalTargets()){
+    for(const p of POCKETS){
+      const pdx=p.x-b.x, pdz=p.z-b.z;
+      const pd=Math.hypot(pdx,pdz);
+      if(pd<1e-6) continue;
+      const ux=pdx/pd, uz=pdz/pd;
+      const gx=b.x-ux*BR, gz=b.z-uz*BR;            // 幽灵球位
+      if(Math.abs(gx)>W/2+0.005 || Math.abs(gz)>H/2+0.005) continue;
+      const cdx=gx-cx, cdz=gz-cz;
+      const cd=Math.hypot(cdx,cdz);
+      if(cd<BR*0.6) continue;
+      const cut=(cdx/cd)*ux+(cdz/cd)*uz;           // 切角余弦
+      if(cut<0.20) continue;                       // 太薄不打
+      if(!pathClear(cx,cz,gx,gz,0,b.n)) continue;  // 白球→幽灵球路径
+      if(!pathClear(b.x,b.z,p.x,p.z,b.n,0)) continue; // 目标球→袋口路径
+      const score = cut*2.2 - cd*0.55 - pd*0.45;
+      if(!best || score>best.score)
+        best = {score, aim:Math.atan2(cdz,cdx),
+                power:clamp(0.26+(cd+pd)*0.33, 0.24, 0.9), target:b.n};
+    }
+  }
+  return best;
+}
+function aiPlan(){
+  const cue = balls[0];
+  if(breakShot){
+    const aim = Math.atan2((Math.random()-0.5)*0.06, W/4-cue.x+0.001);
+    return {aim, power:0.92+Math.random()*0.08};
+  }
+  const s = bestShotFor(cue.x, cue.z);
+  if(s){
+    // 误差随距离增大：白球离目标越远越不准
+    const tgt = balls.find(b=>b.n===s.target);
+    const dist = tgt ? Math.hypot(tgt.x-cue.x, tgt.z-cue.z) : 0.5;
+    const err = AI_ERR[aiLevel] * (0.5 + dist*0.9);
+    s.aim += (Math.random()*2-1)*err;
+    s.power = clamp(s.power + (Math.random()*2-1)*AI_JIT[aiLevel], 0.22, 1);
+    return s;
+  }
+  // 没有好球：安全球，直接薄打最近的合法球
+  const ts = legalTargets();
+  if(ts.length){
+    let nb=null, nd=1e9;
+    for(const b of ts){ const d=(b.x-cue.x)**2+(b.z-cue.z)**2; if(d<nd){nd=d;nb=b;} }
+    let aim = Math.atan2(nb.z-cue.z, nb.x-cue.x);
+    aim += (Math.random()-0.5)*0.04;
+    return {aim, power:0.30+Math.random()*0.15};
+  }
+  return {aim:Math.random()*Math.PI*2, power:0.45};
+}
+// AI 自由球摆位：采样若干位置，选进攻机会最好的
+function aiPlaceCue(){
+  const cue = balls[0];
+  let best = null;
+  for(let i=0;i<90;i++){
+    const x=(Math.random()*2-1)*(Wx-0.02), z=(Math.random()*2-1)*(Hz-0.02);
+    if(balls.some(b=>b.n!==0 && b.state==='live' && (b.x-x)**2+(b.z-z)**2<(BR*1.1)**2)) continue;
+    const s = bestShotFor(x,z);
+    if(s && (!best || s.score>best.score)) best = {x,z,score:s.score};
+  }
+  if(best){ cue.x=best.x; cue.z=best.z; }
+  resolveCueOverlap();
+  cue.mesh.position.set(cue.x, R, cue.z);
+}
+function updateAI(dt){
+  if(!aiPhase || (state!=='aiming' && state!=='charging')) return;
+  aiPhase.t += dt;
+  if(aiPhase.phase==='think'){
+    if(aiPhase.t > 1.1){
+      if(aiPhase.place) aiPlaceCue();
+      aiPhase.plan = aiPlan();
+      aimTarget = aiPhase.plan.aim;
+      aiPhase.phase='aim'; aiPhase.t=0;
+    }
+  }else if(aiPhase.phase==='aim'){
+    if(Math.abs(angleTo(aimA,aimTarget))<0.004 || aiPhase.t>2.2){
+      aiPhase.phase='charge'; aiPhase.t=0;
+    }
+  }else if(aiPhase.phase==='charge'){
+    power = Math.min(aiPhase.plan.power, power + dt*0.85);
+    $('powerbar').style.width = (power*100).toFixed(1)+'%';
+    if(power >= aiPhase.plan.power - 0.001){
+      power = aiPhase.plan.power;
+      shoot(power);
+    }
+  }
+}
+
 /* ================= 瞄准计算 ================= */
 function setGuideVisible(v){
   aimLine.visible = targetLine.visible = deflLine.visible = ghost.visible = v;
 }
 function updateGuide(){
-  if(state!=='aiming' && state!=='charging'){ setGuideVisible(false); return; }
+  if((state!=='aiming' && state!=='charging') || !humanControls()){
+    setGuideVisible(false); return;
+  }
   const cue = balls[0];
   if(cue.state!=='live'){ setGuideVisible(false); return; }
   setGuideVisible(true);
   const dx=Math.cos(aimA), dz=Math.sin(aimA);
-  // 找最近目标球
   let bestT=Infinity, hitBall=null;
   for(const b of balls){
     if(b===cue || b.state!=='live') continue;
@@ -592,7 +937,6 @@ function updateGuide(){
     const t=tca-Math.sqrt(BR*BR-d2);
     if(t>0 && t<bestT){ bestT=t; hitBall=b; }
   }
-  // 找最近库边
   let railT=Infinity;
   if(dx>1e-6) railT=Math.min(railT,( Wx-cue.x)/dx);
   if(dx<-1e-6) railT=Math.min(railT,(-Wx-cue.x)/dx);
@@ -626,7 +970,7 @@ function updateCue(dt){
   const cue=balls[0];
   const show = (state==='aiming'||state==='charging') && cue.state==='live';
   let pull = power*0.25 + 0.004*Math.sin(performance.now()*0.003);
-  if(cueAnim){ // 击球前冲动画
+  if(cueAnim){
     cueAnim.t += dt;
     const k = Math.min(1, cueAnim.t/0.07);
     pull = cueAnim.from + (-0.05-cueAnim.from)*k;
@@ -644,8 +988,8 @@ function updateCue(dt){
 
 /* ================= 相机 ================= */
 let camAz = aimA+Math.PI, camPitch = 0.62, camDist = 1.55;
-let camFollow = true;   // 视角是否跟随瞄准方向（F 键切换）
-let frozenAz  = 0;      // 关闭跟随时冻结的方位角
+let camFollow = true;
+let frozenAz  = 0;
 let userAz = 0, userPitch = 0, zoomF = 1;
 const camTarget = new THREE.Vector3(-W/4, R, 0);
 function angleTo(a, b){ let d=(b-a)%(Math.PI*2); if(d>Math.PI)d-=Math.PI*2; if(d<-Math.PI)d+=Math.PI*2; return d; }
@@ -666,8 +1010,8 @@ function updateCamera(dt){
   let dAz = 0;
   if(state!=='shooting' && state!=='gameover'){
     const targetAz = camFollow ? (aimA+Math.PI+userAz) : (frozenAz+userAz);
-    dAz  = angleTo(camAz, targetAz) * (1-Math.exp(-3.2*dt));  // 更柔和的跟随
-    dAz  = clamp(dAz, -2.0*dt, 2.0*dt);                       // 限制最大转速，画面平稳
+    dAz  = angleTo(camAz, targetAz) * (1-Math.exp(-3.2*dt));  // 柔和跟随
+    dAz  = clamp(dAz, -2.0*dt, 2.0*dt);                       // 限制最大转速
   }
   camAz += dAz;
   const desPitch = topView ? 1.47 : clamp(0.62+userPitch, 0.22, 1.45);
@@ -698,6 +1042,18 @@ function updateAimFromPointer(){
     if(dx*dx+dz*dz > 0.0064) aimTarget = Math.atan2(dz, dx);
   }
 }
+// 自由球摆放：跟随鼠标，非法位置白球变红
+function updatePlacing(){
+  const cue = balls[0];
+  raycaster.setFromCamera(mouse, camera);
+  if(raycaster.ray.intersectPlane(aimPlane, hitPoint)){
+    cue.x = clamp(hitPoint.x, -Wx, Wx);
+    cue.z = clamp(hitPoint.z, -Hz, Hz);
+    placingValid = !balls.some(b=>b!==cue && b.state==='live' &&
+      (b.x-cue.x)**2+(b.z-cue.z)**2 < (BR+0.001)**2);
+    cue.mesh.material.color.set(placingValid ? 0xffffff : 0xff5555);
+  }
+}
 window.addEventListener('pointermove', e=>{
   mouse.x =  (e.clientX/innerWidth)*2-1;
   mouse.y = -(e.clientY/innerHeight)*2+1;
@@ -707,32 +1063,46 @@ window.addEventListener('pointermove', e=>{
     lastX=e.clientX; lastY=e.clientY;
     return;
   }
-  if(state==='aiming') updateAimFromPointer();   // 蓄力中锁定瞄准，不再随鼠标抖动
+  if(state==='placing') updatePlacing();
+  else if(state==='aiming' && humanControls()) updateAimFromPointer();   // AI回合不受鼠标干扰
 });
 renderer.domElement.addEventListener('pointerdown', e=>{
   ensureAudio();
-  if(e.button===0 && state==='aiming' && balls[0].state==='live'){
+  if(e.button===2){ orbiting=true; lastX=e.clientX; lastY=e.clientY; return; }
+  if(e.button!==0) return;
+  if(state==='placing'){
+    if(placingValid){
+      const cue=balls[0];
+      cue.mesh.material.color.set(0xffffff);
+      state='aiming';
+      aimTarget = aimA;   // 从零开始瞄准，避免跳变
+      showMsg('白球已就位，瞄准击球！', 1600);
+    }else{
+      showMsg('位置与其他球重叠，换个地方', 1400);
+    }
+  }else if(state==='aiming' && humanControls() && balls[0].state==='live'){
     updateAimFromPointer();
     state='charging'; power=0;
-  }else if(e.button===2){
-    orbiting=true; lastX=e.clientX; lastY=e.clientY;
   }
 });
 window.addEventListener('pointerup', e=>{
   if(e.button===2){ orbiting=false; return; }
-  if(e.button===0 && state==='charging'){
+  if(e.button===0 && state==='charging' && humanControls()){
     if(power>0.04) shoot(power);
     else { state='aiming'; power=0; $('powerbar').style.width='0%'; }
   }
 });
-window.addEventListener('blur', ()=>{ if(state==='charging'){ state='aiming'; power=0; $('powerbar').style.width='0%'; } orbiting=false; });
+window.addEventListener('blur', ()=>{
+  if(state==='charging' && humanControls()){ state='aiming'; power=0; $('powerbar').style.width='0%'; }
+  orbiting=false;
+});
 window.addEventListener('contextmenu', e=>e.preventDefault());
 window.addEventListener('wheel', e=>{ zoomF = clamp(zoomF*(1+e.deltaY*0.001), 0.55, 2.6); }, {passive:true});
 window.addEventListener('keydown', e=>{
   const k = e.key.toLowerCase();
   keys.add(k);
   if(k==='f') toggleFollow();
-  if(k==='r') resetGame();
+  if(k==='r' && state!=='menu') startGame(mode);
   if(k==='t') topView=!topView;
   if(k.startsWith('arrow')) e.preventDefault();
 });
@@ -751,22 +1121,22 @@ function animate(){
   const dt = Math.min(clock.getDelta(), 0.033);
   sndBudget = 4;
   // 方向键 / A·D 精细微调瞄准（蓄力时也可用）
-  if(state==='aiming'||state==='charging'){
+  if((state==='aiming'||state==='charging') && humanControls()){
     const FINE = 0.0009;
     if(keys.has('arrowleft')||keys.has('a'))  aimTarget -= FINE;
     if(keys.has('arrowright')||keys.has('d')) aimTarget += FINE;
   }
-  // 平滑追踪目标角度，消除鼠标抖动
+  // 平滑追踪目标角度
   aimA += angleTo(aimA, aimTarget) * (1-Math.exp(-14*dt));
-  if(state==='charging'){
+  if(state==='charging' && humanControls()){
     power = Math.min(1, power + dt/1.25);
     $('powerbar').style.width = (power*100).toFixed(1)+'%';
   }
+  updateAI(dt);
   if(state==='shooting'){
     physics(dt);
     if(allStopped()) afterShot();
   }else{
-    // 期间也可能有球在下落（犯规后重置前）——保险起见也跑一下下落动画
     for(const b of balls){
       if(b.state!=='fall') continue;
       const k=Math.min(1,9*dt);
@@ -781,6 +1151,7 @@ function animate(){
   renderer.render(scene, camera);
 }
 updateHUD();
+showMenu();
 animate();
 </script>
 </body>
