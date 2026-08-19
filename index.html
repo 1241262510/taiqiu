@@ -38,6 +38,17 @@
   #spindot{position:absolute;width:12px;height:12px;border-radius:50%;background:#e33;left:30px;top:30px;
     box-shadow:0 0 6px rgba(255,60,60,.8);pointer-events:none}
   #spinhint{font-size:11px;color:rgba(255,255,255,.45)}
+  #touchpow{position:fixed;right:14px;bottom:14px;z-index:12;width:34px;height:220px;display:none;
+    border-radius:18px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);
+    overflow:hidden;touch-action:none}
+  #touchpowfill{position:absolute;bottom:0;width:100%;height:0%;
+    background:linear-gradient(0deg,#66bb6a,#ffd54a,#ef5350)}
+  #touchhint{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);z-index:12;display:none;
+    font-size:13px;color:#fff;background:rgba(18,18,26,.8);border:1px solid rgba(255,255,255,.15);
+    border-radius:10px;padding:6px 16px;pointer-events:none}
+  body.touchmode #btns{top:auto;bottom:14px;right:60px}
+  body.touchmode #spinwrap{left:50%;transform:translateX(-50%);bottom:96px}
+  body.touchmode #tips{display:none}
   #btns{top:14px;right:14px;display:flex;gap:10px}
   #btns button{cursor:pointer;background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.18);
     border-radius:10px;padding:7px 14px;font-size:14px;backdrop-filter:blur(6px)}
@@ -92,6 +103,8 @@
   <div id="spinhint">拖动设点 · 双击复位 · I/K 高低 · J/L 塞</div>
 </div>
 <div class="hud" id="tips">鼠标粗瞄准（蓄力时自动锁定）· 方向键 ←/→ 或 A/D 微调 · 按住左键蓄力，松开击球 · F 锁定视角 · 右键拖动旋转 · 滚轮缩放 · 左下圆盘设置杆法</div>
+<div id="touchpow"><div id="touchpowfill"></div></div>
+<div id="touchhint">拖动瞄准 · 点右侧拉杆蓄力</div>
 <div id="overlay">
   <h1>🎱 3D 台球</h1>
   <div id="menu">
@@ -409,10 +422,48 @@ function setLine(l, x1,z1, x2,z2, y){
 const aimLine   = mkLine(0xffffff, 0.75);
 const targetLine= mkLine(0xffd54a, 0.9);
 const deflLine  = mkLine(0x9e9e9e, 0.6);
+const railLine  = mkLine(0x7ec8ff, 0.55);
 const ghost = new THREE.Mesh(new THREE.SphereGeometry(R, 20, 20),
   new THREE.MeshBasicMaterial({color:0xffffff, transparent:true, opacity:.35}));
 scene.add(ghost);
 aimLine.visible = targetLine.visible = deflLine.visible = ghost.visible = false;
+railLine.visible = false;
+
+/* ---- 几何库边反弹预测（与物理同参数） ---- */
+const RAIL_E = 0.72, RAIL_TAN = 0.94;
+// 求线段到矩形边界的首次出界点，返回 {x,z, nx,nz}（法线）或 null
+function firstRail(x0,z0, dx,dz){
+  let t = Infinity, nx=0, nz=0;
+  if(dx> 1e-9){ const tt=(Wx-x0)/dx; if(tt>0&&tt<t){t=tt;nx=-1;nz=0;} }
+  if(dx<-1e-9){ const tt=(-Wx-x0)/dx; if(tt>0&&tt<t){t=tt;nx= 1;nz=0;} }
+  if(dz> 1e-9){ const tt=(Hz-z0)/dz; if(tt>0&&tt<t){t=tt;nx=0;nz=-1;} }
+  if(dz<-1e-9){ const tt=(-Hz-z0)/dz; if(tt>0&&tt<t){t=tt;nx=0;nz= 1;} }
+  if(!isFinite(t)) return null;
+  return {x:x0+dx*t, z:z0+dz*t, nx, nz};
+}
+function bounceDir(vx,vz, nx,nz){
+  // 与物理同参数：法向 ×0.72，切向 ×0.94
+  let ax=vx, az=vz;
+  if(nx) ax = -ax*RAIL_E; else az = -az*RAIL_E;
+  if(nx) az *= RAIL_TAN;  else ax *= RAIL_TAN;
+  return [ax, az];
+}
+// 延长预测线：可能被其它球挡住 → 返回实际终点（球圆碰撞）
+function clipSegByBalls(x1,z1,x2,z2, ignoreN){
+  let t = 1;
+  const dx=x2-x1, dz=z2-z1;
+  for(const b of balls){
+    if(b.n===ignoreN || b.state!=='live') continue;
+    const mx=b.x-x1, mz=b.z-z1;
+    const tca=mx*dx+mz*dz, l2=dx*dx+dz*dz;
+    if(l2<1e-12) continue;
+    let tt=tca/l2;
+    if(tt<0||tt>1) continue;
+    const d2=mx*mx+mz*mz - (tca*tca)/l2;
+    if(d2 < BR*BR) t=Math.min(t, Math.max(0, tt-Math.sqrt((BR*BR-d2)/l2)));
+  }
+  return t;
+}
 
 /* ================= 音效（WebAudio 合成） ================= */
 let AC = null;
@@ -1094,6 +1145,7 @@ function updateAI(dt){
 /* ================= 瞄准计算 ================= */
 function setGuideVisible(v){
   aimLine.visible = targetLine.visible = deflLine.visible = ghost.visible = v;
+  railLine.visible = v;
 }
 function updateGuide(){
   if((state!=='aiming' && state!=='charging') || !humanControls()){
@@ -1130,14 +1182,40 @@ function updateGuide(){
     const dot=dx*nx+dz*nz;
     let tx=dx-dot*nx, tz=dz-dot*nz;
     const tl=Math.hypot(tx,tz);
-    if(tl>1e-4){ tx/=tl; tz/=tl;
+    if(tl>1e-4){
+      tx/=tl; tz/=tl;
       setLine(deflLine, gx, gz, gx+tx*0.18, gz+tz*0.18, R);
       deflLine.visible=true;
-    } else deflLine.visible=false;
+      // 库边反弹预测：白球分离方向 ×估算速度 → 求首次撞库 → 反弹继续一段（被球挡则裁剪）
+      {
+        const cutFrac = Math.max(0.25, dot);            // 切向分量比例估算剩余速度
+        let vx=tx*cutFrac, vz=tz*cutFrac;
+        // 高/低杆修正：顺/逆击球方向追加
+        vx += dx*spinY*0.45; vz += dz*spinY*0.45;
+        // 侧塞修正（近似）：垂直方向微偏
+        vx += -dz*spinX*0.18; vz += dx*spinX*0.18;
+        const rail = firstRail(gx, gz, vx, vz);
+        if(rail){
+          const hitT = clipSegByBalls(gx,gz, rail.x,rail.z, 0);
+          if(hitT >= 0.999){
+            const [bx,bz] = bounceDir(vx,vz, rail.nx,rail.nz);
+            const bl = Math.min(0.42, Math.hypot(bx,bz)*0.45);
+            if(bl > 0.02){
+              const bxn=bx/(Math.hypot(bx,bz)||1), bzn=bz/(Math.hypot(bx,bz)||1);
+              const ex=rail.x+bxn*bl, ez=rail.z+bzn*bl;
+              const bt = clipSegByBalls(rail.x,rail.z, ex,ez, 0);
+              setLine(railLine, rail.x,rail.z, rail.x+bxn*bl*bt, rail.z+bzn*bl*bt, R);
+              railLine.visible = true;
+            } else railLine.visible = false;
+          } else railLine.visible = false;
+        } else railLine.visible = false;
+      }
+    } else { deflLine.visible=false; railLine.visible=false; }
     targetLine.visible=true;
   }else{
     targetLine.visible=false;
     deflLine.visible=false;
+    railLine.visible=false;
   }
 }
 
@@ -1317,6 +1395,90 @@ padEl.addEventListener('pointermove', e=>{ if(padDrag) setSpinFromEvent(e); });
 padEl.addEventListener('pointerup', ()=>padDrag=false);
 padEl.addEventListener('dblclick', ()=>{ spinX=spinY=0; updateSpinUI(); });
 updateSpinUI();
+
+/* ================= 触屏适配 ================= */
+const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+if(isTouch){
+  document.body.classList.add('touchmode');
+  $('touchpow').style.display='block';
+  $('touchhint').style.display='block';
+  setTimeout(()=>{ $('touchhint').style.display='none'; }, 6000);
+}
+// 触屏：拖动=瞄准/摆球，拉右侧滑条=蓄力，松手=击球
+let tDrag = false, tLastX=0, tLastY=0, tMoved=false;
+const tpEl = $('touchpow'), tpFill = $('touchpowfill');
+renderer.domElement.addEventListener('touchstart', e=>{
+  ensureAudio();
+  if(!isTouch || !humanControls()) return;
+  const t = e.touches[0];
+  tLastX=t.clientX; tLastY=t.clientY; tMoved=false;
+  if(state==='aiming' || state==='placing') tDrag=true;
+  if(state==='placing'){
+    mouse.x=(t.clientX/innerWidth)*2-1; mouse.y=-(t.clientY/innerHeight)*2+1;
+    updatePlacing();
+  }
+}, {passive:true});
+renderer.domElement.addEventListener('touchmove', e=>{
+  if(!isTouch || !tDrag) return;
+  if(e.touches.length>1) return;          // 双指缩放时不更新瞄准
+  const t = e.touches[0];
+  if(Math.abs(t.clientX-tLastX)+Math.abs(t.clientY-tLastY)>4) tMoved=true;
+  mouse.x=(t.clientX/innerWidth)*2-1; mouse.y=-(t.clientY/innerHeight)*2+1;
+  if(state==='placing') updatePlacing();
+  else if(state==='aiming') updateAimFromPointer();
+  tLastX=t.clientX; tLastY=t.clientY;
+  e.preventDefault();
+}, {passive:false});
+renderer.domElement.addEventListener('touchend', ()=>{
+  if(!isTouch) return;
+  if(state==='placing' && !tMoved && placingValid){
+    const cue=balls[0];
+    cue.mesh.material.color.set(0xffffff);
+    state='aiming';
+    aimTarget=aimA;
+    showMsg('白球已就位', 1400);
+  }
+  tDrag=false;
+}, {passive:true});
+// 力度滑条：按下→拖动蓄力→松手击球
+let tpActive = false, tPow = 0;
+function tpUpdate(e){
+  const t = e.touches[0];
+  const rect = tpEl.getBoundingClientRect();
+  tPow = clamp(1-(t.clientY-rect.top)/rect.height, 0.05, 1);
+  tpFill.style.height = (tPow*100)+'%';
+  $('powerbar').style.width = (tPow*100)+'%';
+}
+tpEl.addEventListener('touchstart', e=>{
+  ensureAudio();
+  if(!humanControls() || state!=='aiming') return;
+  tpActive=true; tpUpdate(e); e.preventDefault();
+}, {passive:false});
+tpEl.addEventListener('touchmove', e=>{
+  if(!tpActive) return; tpUpdate(e); e.preventDefault();
+}, {passive:false});
+tpEl.addEventListener('touchend', ()=>{
+  if(!tpActive) return;
+  tpActive=false;
+  if(state==='aiming' && tPow>0.05){
+    shoot(tPow, spinX, spinY);
+  }
+  tpFill.style.height='0%';
+  $('powerbar').style.width='0%';
+  tPow=0;
+}, {passive:true});
+// 双指缩放
+let pinchD = 0;
+renderer.domElement.addEventListener('touchmove', e=>{
+  if(e.touches.length===2){
+    const d = Math.hypot(e.touches[0].clientX-e.touches[1].clientX,
+                         e.touches[0].clientY-e.touches[1].clientY);
+    if(pinchD>0) zoomF = clamp(zoomF*(pinchD/d), 0.55, 2.6);
+    pinchD = d;
+  }
+}, {passive:true});
+renderer.domElement.addEventListener('touchstart', ()=>{ pinchD=0; }, {passive:true});
+renderer.domElement.addEventListener('touchend', ()=>{ pinchD=0; }, {passive:true});
 window.addEventListener('resize', ()=>{
   camera.aspect = innerWidth/innerHeight;
   camera.updateProjectionMatrix();
