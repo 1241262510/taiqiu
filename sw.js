@@ -1,5 +1,5 @@
 /* 3D台球 PWA service worker：缓存优先，离线可玩 */
-const CACHE = 'pool-v3';
+const CACHE = 'pool-v4';
 const ASSETS = [
   './',
   './index.html',

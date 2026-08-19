@@ -692,6 +692,8 @@ function updateReplay(dt){
 let state = 'menu';
 let mode = 'practice';    // practice | ai | pvp
 let aiLevel = 1;          // 0 简单 / 1 普通 / 2 困难
+let matchTarget = 2;      // 抢局数（1 单局 / 2 三局两胜 / 3 五局三胜）
+let wins = [0,0];         // 双方胜场
 let power = 0;
 let aimA = 0;             // 实际瞄准角（平滑后，用于击球）
 let aimTarget = 0;        // 目标瞄准角（由鼠标/按键设定）
@@ -782,6 +784,22 @@ function isSnookered(){
 }
 
 const $ = id=>document.getElementById(id);
+/* ---- 设置持久化 ---- */
+function saveSettings(){
+  try{ localStorage.setItem('pool_settings', JSON.stringify(
+    {mode, aiLevel, matchTarget})); }catch(e){}
+}
+function loadSettings(){
+  try{
+    const s = JSON.parse(localStorage.getItem('pool_settings')||'{}');
+    if(typeof s.aiLevel==='number') aiLevel = s.aiLevel;
+    if([1,2,3].includes(s.matchTarget)) matchTarget = s.matchTarget;
+    if(['practice','ai','pvp'].includes(s.mode)) mode = s.mode;
+    document.querySelectorAll('.diffBtn').forEach(b=>b.classList.toggle('sel', +b.dataset.d===aiLevel));
+    document.querySelectorAll('.mrBtn').forEach(b=>b.classList.toggle('sel', +b.dataset.n===matchTarget));
+  }catch(e){}
+}
+loadSettings();
 const groupOf = n => n===8 ? 'eight' : (n<8 ? 'solid' : 'stripe');
 const otherGroup = g => g==='solid' ? 'stripe' : 'solid';
 const liveCount = g => balls.filter(b=>b.n>0 && b.state==='live' && groupOf(b.n)===g).length;
